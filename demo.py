@@ -7,6 +7,7 @@ from wavelet_fusion import (
     daily_beta, fit, forward_returns_from_open, make_features, make_targets,
     predict, target_weights,
 )
+from wavelet_fusion.pace import effective_half_width
 
 
 def synthetic_panel(seed=17, days=600, stocks=72):
@@ -52,6 +53,8 @@ def main():
     print("Synthetic example | signal days x stocks:", result["scores"].shape)
     print("Memory orders:", [round(m.alpha().item(), 5) for m in models])
     print("Trend/detail weights:", result["weights"].shape)
+    half = effective_half_width(result["weights"], result["valid"])
+    print("Median trend/detail half-widths on last day:", np.nanmedian(half[-1], axis=0).round(2))
     print(f"Last close: {use.sum()} eligible, {(w > 1e-9).sum()} targets, sum={w.sum():.8f}")
 
 

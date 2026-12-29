@@ -4,7 +4,28 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .features import basis
 from .portfolio import prefix
+
+
+def effective_half_width(weights, valid):
+    """Map predict's [T,N,2,16] scale weights to [T,N,2] mean half-widths.
+
+    The last output axis is trend then detail. The widths are measured in
+    sessions per block. Masked entries are NaN and must be excluded from
+    daily medians and within-stock comparisons.
+    """
+    w = np.asarray(weights, dtype=float)
+    mask = np.asarray(valid, dtype=bool)
+    if mask.ndim != 2 or w.shape != (*mask.shape, 2, 16):
+        raise ValueError("expected weights [T,N,2,16] and valid [T,N]")
+    used = w[mask]
+    if (not np.isfinite(used).all() or (used < 0).any()
+            or not np.allclose(used.sum(-1), 1, rtol=0, atol=2e-6)):
+        raise ValueError("eligible weights must be probability distributions")
+    out = np.full((*mask.shape, 2), np.nan)
+    out[mask] = used @ (basis() @ np.arange(1., 121.))
+    return out
 
 
 @dataclass(frozen=True)

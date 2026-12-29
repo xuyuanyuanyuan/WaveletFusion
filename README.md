@@ -37,6 +37,27 @@ python -m unittest discover -s tests -v
 | 检索方向 | `no_DtoA`、`no_AtoD` 分别关闭 A 查 D、D 查 A |
 | 仅改变推理时的 D 输出 | `score` 和 `predict` 接受 `detail_readout`。可选 `"dynamic"`、`"off"`、`"equal"`、`"flip"`、`"magnitude"` 或 0 到 15 的整数。内部检索和 A 保持不变。幅度对照取各尺度 D 的绝对值，再按原来的权重汇总 |
 
+## 从尺度权重读出实际窗口
+
+传入合并种子后的权重，将高斯带还原到 1 至 120 天的候选半窗。每天可看股票池中位数，也可以只跟踪同一只股票在两个时点的变化。
+
+```python
+import numpy as np
+from wavelet_fusion.pace import effective_half_width
+
+# result = predict(..., return_weights=True)
+half = effective_half_width(result["weights"], result["valid"])
+detail = half[..., 1]
+daily_median = np.nanmedian(detail, axis=1)
+if len(detail) > 20:
+    change = np.abs(detail[20:] - detail[:-20])
+    change = change[np.isfinite(change)]
+    if change.size:
+        print(np.median(change), np.mean(change > 5))
+```
+
+输出维度为 [日期, 股票, 分支]。最后一维依次是趋势、变化，单位是每半段包含的交易日数。任一端不合格就排除该股票。平均半窗描述各尺度权重的重心，同一均值可以对应多种权重分布。
+
 ## 三类历史快慢检验
 
 [pace_demo.py](pace_demo.py) 用合成数据比较普通多窗口收益、未平滑两段差、平滑后的 A、D 以及 D 的绝对值。五种表示都为 16 维。[pace.py](wavelet_fusion/pace.py) 在前后两半的累计对数价格上分别拟合直线。两段与总收益同号时，绝对斜率变大为加速。用训练日期拟合岭回归，按后续日期报告历史路径识别率。

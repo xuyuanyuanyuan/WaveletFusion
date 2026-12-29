@@ -101,6 +101,24 @@ class TestTemporalGate(unittest.TestCase):
 
 
 class TestPace(unittest.TestCase):
+    def test_effective_half_width(self):
+        from wavelet_fusion.features import basis
+        from wavelet_fusion.pace import effective_half_width
+
+        valid = np.array([[True, False], [True, True]])
+        w = np.full((2, 2, 2, 16), 1 / 16)
+        w[~valid] = 0
+        w[0, 0] = np.eye(16)[[0, 15]]
+        half = effective_half_width(w, valid)
+        self.assertTrue(np.isnan(half[0, 1]).all())
+        explicit = (w[valid] @ basis()) @ np.arange(1., 121.)
+        np.testing.assert_allclose(half[valid], explicit)
+        self.assertLess(half[0, 0, 0], half[0, 0, 1])
+        with self.assertRaises(ValueError):
+            effective_half_width(w * .8, valid)
+        with self.assertRaises(ValueError):
+            effective_half_width(w[..., 0, :], valid)
+
     def test_known_transition_scale(self):
         d = np.arange(1, 121)
         for q in range(1, 121):
