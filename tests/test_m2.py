@@ -82,13 +82,18 @@ class TestTemporalGate(unittest.TestCase):
 
     def test_readout_intervention(self):
         base = score(self.net, self.x, self.raw, self.valid)
-        for kind in ("flip", "off", "equal", 7):
+        for kind in ("flip", "off", "equal", "magnitude", 7):
             ablated = score(self.net, self.x, self.raw, self.valid, detail_readout=kind)
             torch.testing.assert_close(ablated["trend"], base["trend"])
             if kind == "flip":
                 torch.testing.assert_close(ablated["detail"], -base["detail"])
             elif kind == "off":
                 self.assertEqual(float(ablated["detail"].abs().max()), 0)
+            elif kind == "magnitude":
+                from wavelet_fusion.model import torch_z
+                expected = (base["weights"][:, :, 1] * self.x[:, 95:, :, 1].abs()).sum(-1)
+                torch.testing.assert_close(ablated["weights"], base["weights"])
+                torch.testing.assert_close(ablated["detail"], torch_z(expected, self.valid))
             else:
                 self.assertTrue((ablated["weights"][:, :, 1, 7] == (1 if kind == 7 else 1/16)).all())
         with self.assertRaises(ValueError):

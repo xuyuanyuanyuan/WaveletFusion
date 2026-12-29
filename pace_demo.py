@@ -1,4 +1,4 @@
-"""Compare four 16-dimensional descriptions of the same simulated return histories."""
+"""Compare five 16-dimensional descriptions of the same simulated return histories."""
 import numpy as np
 import torch
 
@@ -33,6 +33,7 @@ def main():
     bank = controls(r, days)
     bank["trend"] = x[:, 95:, :, 0].transpose(0, 1).numpy()
     bank["detail"] = x[:, 95:, :, 1].transpose(0, 1).numpy()
+    bank["magnitude"] = np.abs(bank["detail"])
     print("Synthetic histories only. Each cell shows accuracy and sample count.")
     for name, features in bank.items():
         result = evaluate_pace(r, live, valid, days, features, train_size=210)

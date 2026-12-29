@@ -158,7 +158,7 @@ def score(model: WaveletGate, x: Tensor, raw: Tensor, valid: Tensor, *,
     detail and score are [N,T], and weights are [N,T,2,16] in that branch order.
     Weights are meaningful only where valid is true. For a frozen-model
     intervention, replace just the final detail readout with "off", "equal",
-    "flip" or a zero-based band index. Internal computations remain unchanged.
+    "flip", "magnitude" or a zero-based band index. Internal computations remain unchanged.
     """
     if x.ndim != 4 or x.size(0) == 0 or raw.shape != (*x.shape[:2], 3):
         raise ValueError("expected x [N,T+95,16,5] and raw [N,T+95,3]")
@@ -178,10 +178,13 @@ def score(model: WaveletGate, x: Tensor, raw: Tensor, valid: Tensor, *,
         weights[:, :, 1, detail_readout] = 1
     elif detail_readout == "equal":
         weights[:, :, 1] = 1 / BANDS
-    elif detail_readout not in ("dynamic", "off", "flip"):
-        raise ValueError("expected dynamic, off, equal, flip or a band index in [0, 15]")
+    elif detail_readout not in ("dynamic", "off", "flip", "magnitude"):
+        raise ValueError("expected dynamic, off, equal, flip, magnitude or a band index in [0, 15]")
     trend = (weights[:, :, 0] * current[..., 0]).sum(-1) * raw[:, MEM - 1 :, 2] / 0.02
-    detail = (weights[:, :, 1] * current[..., 1]).sum(-1)
+    values = current[..., 1]
+    if detail_readout == "magnitude":
+        values = values.abs()
+    detail = (weights[:, :, 1] * values).sum(-1)
     branches = torch_z(torch.stack((trend, detail), dim=-1), valid)
     if detail_readout == "off":
         branches[..., 1] = 0
