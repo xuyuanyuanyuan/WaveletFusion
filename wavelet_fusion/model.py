@@ -50,13 +50,13 @@ def _energy_memory(energy: Tensor, alpha: Tensor) -> Tensor:
     # Use the same window matrix as the original readout. Bound its size for long panels.
     block = min(n, 512)
     matrix = F.pad(kernel, (block - 1, block - 1)).unfold(0, block + MEM - 1, 1).flip(0)
-    series = energy.transpose(1, 2).contiguous()
+    series = energy.transpose(1, -1).contiguous()
     windows = []
     for start in range(0, n, block):
         length = min(block, n - start)
         data = series[..., start : start + length + MEM - 1]
-        windows.append(data.flatten(0, 1) @ matrix[:length, :data.size(-1)].T)
-    return torch.cat(windows, dim=-1).view(*series.shape[:2], n).transpose(1, 2)
+        windows.append(data.flatten(0, -2) @ matrix[:length, :data.size(-1)].T)
+    return torch.cat(windows, dim=-1).view(*series.shape[:-1], n).transpose(1, -1)
 
 
 class WaveletGate(nn.Module):
@@ -81,9 +81,9 @@ class WaveletGate(nn.Module):
             self.response.bias.zero_()
 
     @classmethod
-    def from_npz(cls, path: str | Path) -> WaveletGate:
+    def from_npz(cls, path: str | Path, **kwargs) -> WaveletGate:
         """Load a local gate state dictionary saved as numeric NPZ arrays."""
-        model = cls()
+        model = cls(**kwargs)
         with np.load(path, allow_pickle=False) as arrays:
             model.load_state_dict({key: torch.from_numpy(arrays[key]) for key in arrays.files})
         return model.eval()
@@ -91,6 +91,12 @@ class WaveletGate(nn.Module):
     def alpha(self) -> Tensor:
         """Return the learned memory order between 0.5 and 1."""
         return 0.5 + 0.5 * self.order.sigmoid()
+
+    def model_input(self, x: Tensor) -> Tensor:
+        return x
+
+    def energy_prior(self, x: Tensor) -> Tensor:
+        return _energy_memory(x[..., 2], self.alpha())
 
     def pooled(self, x: Tensor) -> tuple[Tensor, Tensor]:
         if x.ndim != 4 or x.shape[2:] != (BANDS, 5) or x.size(1) < MEM:
@@ -114,7 +120,7 @@ class WaveletGate(nn.Module):
         if raw.shape != (*x.shape[:2], 3):
             raise ValueError("expected raw [N,T+95,3]")
         p, risk = self.pooled(x)
-        current = x[:, MEM - 1 :]
+        current = self.model_input(x)[:, MEM - 1 :]
         trend = (p[:, :, 0] * current[..., 0]).sum(-1)
         detail = (p[:, :, 1] * current[..., 1]).sum(-1)
         vol = raw[:, MEM - 1 :, 2] / 0.02
@@ -134,18 +140,25 @@ class WaveletGate(nn.Module):
         loss = (pred - y[..., :2]).square().mean(-1)
         loss = loss + 0.020 * (risk - y[..., 2]).square()
         # A small KL penalty discourages concentrating the entire mass on one group.
-        kl = (p * (p.clamp_min(1e-9) * BANDS).log()).sum(-1).mean(-1)
+        kl = (p * (p.clamp_min(1e-9) * BANDS).log()).sum(-1)
+        kl = self.active_heads(kl).mean(-1)
         return ((loss + 0.002 * kl) * mask).sum() / mask.sum().clamp_min(1.0)
+
+    def active_heads(self, x: Tensor) -> Tensor:
+        return x
 
 
 @torch.no_grad()
-def score(model: WaveletGate, x: Tensor, raw: Tensor, valid: Tensor) -> dict[str, Tensor]:
+def score(model: WaveletGate, x: Tensor, raw: Tensor, valid: Tensor, *,
+          detail_readout: str | int = "dynamic") -> dict[str, Tensor]:
     """Compute the deployed stock signal before feedback and background controls.
 
     Supply the entire universe together. The neural pass is batched by stock,
     while normalization uses all eligible stocks at each date. Returned trend,
     detail and score are [N,T], and weights are [N,T,2,16] in that branch order.
-    Weights are meaningful only where valid is true.
+    Weights are meaningful only where valid is true. For a frozen-model
+    intervention, replace just the final detail readout with "off", "equal",
+    "flip" or a zero-based band index. Internal computations remain unchanged.
     """
     if x.ndim != 4 or x.size(0) == 0 or raw.shape != (*x.shape[:2], 3):
         raise ValueError("expected x [N,T+95,16,5] and raw [N,T+95,3]")
@@ -155,14 +168,25 @@ def score(model: WaveletGate, x: Tensor, raw: Tensor, valid: Tensor) -> dict[str
     log_p = p.clamp_min(1e-12).log()
     prior = model.global_logits
     correction = (log_p - log_p.mean(-1, keepdim=True)) - (prior - prior.mean(-1, keepdim=True))
-    energy = _energy_memory(x[..., 2], model.alpha())
+    energy = model.energy_prior(x)
     logits = 2.0 * energy.unsqueeze(2) + 0.5 * correction
     weights = logits.softmax(dim=-1)
 
-    current = x[:, MEM - 1 :]
+    current = model.model_input(x)[:, MEM - 1 :]
+    if type(detail_readout) is int and 0 <= detail_readout < BANDS:
+        weights[:, :, 1] = 0
+        weights[:, :, 1, detail_readout] = 1
+    elif detail_readout == "equal":
+        weights[:, :, 1] = 1 / BANDS
+    elif detail_readout not in ("dynamic", "off", "flip"):
+        raise ValueError("expected dynamic, off, equal, flip or a band index in [0, 15]")
     trend = (weights[:, :, 0] * current[..., 0]).sum(-1) * raw[:, MEM - 1 :, 2] / 0.02
     detail = (weights[:, :, 1] * current[..., 1]).sum(-1)
     branches = torch_z(torch.stack((trend, detail), dim=-1), valid)
+    if detail_readout == "off":
+        branches[..., 1] = 0
+    elif detail_readout == "flip":
+        branches[..., 1].neg_()
     # The final sum uses the account's float64, unclipped population z-score.
     total = branches.double().sum(-1)
     count = valid.bool().sum(0).clamp_min(1)

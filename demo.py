@@ -38,7 +38,9 @@ def main():
         returns, valid, index, industry, open_returns, first, end,
         live=live, cutoff=start - 1,
     )
-    models = [fit(x, raw, y, mask, seed=s, epochs=1) for s in (17, 29, 43)]
+    models = [fit(x, raw, y, mask, seed=s, epochs=1, variant="M2") for s in (17, 29, 43)]
+    with torch.no_grad():
+        print("M2 temporal attention:", tuple(models[0].time_weights(x[:1, -96:]).shape))
     result = predict(
         models, returns, amount, live, valid, index, industry,
         forward_returns_from_open(open_returns, 5), start, stop, return_weights=True,
