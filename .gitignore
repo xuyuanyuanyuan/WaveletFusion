@@ -19,3 +19,25 @@ checkpoints/
 *.pkl
 *.zip
 *.log
+
+# Only the curated paper outputs are versioned.
+!paper/accounts/Table1_daily_net.csv
+!paper/accounts/Table2_daily_net.csv
+!paper/accounts/annualized.csv
+!paper/panels/CSI300.npz
+!paper/panels/CSI500.npz
+!paper/panels/SP500.npz
+*_private_key.csv
+paper/research/inputs/
+paper/research/upstream/
+paper/research/**/cache/
+paper/research/**/log/
+paper/research/**/store/
+paper/research/**/results/
+paper/research/**/fits/
+paper/research/**/accounts/
+paper/research/**/vendor/qlib/
+paper/research/**/m2/baseline_replay/[ABC]/
+paper/research/**/*.json
+*.so
+*.dll
